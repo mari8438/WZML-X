@@ -2,7 +2,8 @@ from asyncio import TimeoutError, create_subprocess_exec, gather, sleep
 from contextlib import suppress
 from inspect import iscoroutinefunction
 from pathlib import Path
-from os import getcwd
+from os import chmod, environ, getcwd, makedirs, path as ospath
+from secrets import token_urlsafe
 from shutil import which
 
 from aioaria2 import Aria2WebsocketClient
@@ -38,12 +39,42 @@ def wrap_with_retry(obj, max_retries=3):
     return obj
 
 
+def use_varno_engine():
+    if not bool(getattr(Config, "USE_VARNO", False)):
+        return False
+    binary = str(getattr(Config, "VARNO_BIN", "") or "varno").strip()
+    return bool(which(binary))
+
+
+def get_varno_rpc_secret():
+    secret = (
+        str(getattr(Config, "VARNO_RPC_SECRET", "") or "").strip()
+        or environ.get("VARNO_RPC_SECRET", "").strip()
+    )
+    if secret:
+        return secret
+    secret_path = Path("configs/ac/varno.secret")
+    if secret_path.is_file():
+        saved = secret_path.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    makedirs(secret_path.parent, exist_ok=True)
+    generated = token_urlsafe(24)
+    secret_path.write_text(generated, encoding="utf-8")
+    chmod(secret_path, 0o600)
+    return generated
+
+
 async def _connect_aria2(retries=5, delay=2):
     from aioaria2.exceptions import Aria2rpcException
 
+    token = get_varno_rpc_secret() if use_varno_engine() else None
     for i in range(retries):
         try:
-            return await Aria2WebsocketClient.new("http://localhost:6800/jsonrpc")
+            return await Aria2WebsocketClient.new(
+                "http://127.0.0.1:6800/jsonrpc",
+                token=token,
+            )
         except Aria2rpcException:
             if i == retries - 1:
                 raise
@@ -92,7 +123,8 @@ class TorrentManager:
             return
         try:
             cls.aria2 = await _connect_aria2()
-            LOGGER.info("Aria2 initialized successfully.")
+            engine_name = "Varno (Rust)" if use_varno_engine() else "Aria2"
+            LOGGER.info(f"{engine_name} initialized successfully.")
 
             if Config.DISABLE_TORRENTS:
                 LOGGER.info("Torrents are disabled.")

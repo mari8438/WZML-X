@@ -5,6 +5,9 @@ ARIA2C=${1:-aria2c}
 SERVICE_CORES=${2:-}
 CPU_LIMIT=${3:-20}
 SABNZBDPLUS=${4:-}
+USE_VARNO=${USE_VARNO:-false}
+VARNO_BIN=${VARNO_BIN:-varno}
+APP_DIR="$(pwd)"
 
 log() {
     printf '[services] %s\n' "$*"
@@ -43,60 +46,103 @@ wait_for_tcp() {
 }
 
 wait_for_aria2_rpc() {
+    local payload='{"jsonrpc":"2.0","id":"wzml-health","method":"aria2.getVersion"}'
+    if [ "${USE_VARNO}" = "true" ] && [ -n "${VARNO_RPC_SECRET:-}" ]; then
+        payload="{\"jsonrpc\":\"2.0\",\"id\":\"wzml-health\",\"method\":\"aria2.getVersion\",\"params\":[\"token:${VARNO_RPC_SECRET}\"]}"
+    fi
     local attempt
     for attempt in $(seq 1 30); do
         if curl -fsS \
             -H 'Content-Type: application/json' \
-            --data '{"jsonrpc":"2.0","id":"wzml-health","method":"aria2.getVersion"}' \
+            --data "$payload" \
             http://127.0.0.1:6800/jsonrpc >/dev/null 2>&1; then
-            log "aria2 RPC is ready."
+            log "download RPC (${1:-aria2}) is ready."
             return 0
         fi
         sleep 1
     done
-    fail "aria2 RPC did not become ready on http://127.0.0.1:6800/jsonrpc."
+    fail "download RPC did not become ready on http://127.0.0.1:6800/jsonrpc."
 }
 
 mkdir -p downloads download-temp logs configs/ac configs/sabnzbd
 
-require_binary "$ARIA2C"
 require_binary curl
 require_binary nc
 
-if pgrep -x "$ARIA2C" >/dev/null 2>&1; then
-    log "Stopping previous aria2 process before restart."
-    pkill -x "$ARIA2C" || true
-fi
-
-tracker_list=""
-if tracker_list=$(curl -fsSL --max-time 20 https://ngosang.github.io/trackerslist/trackers_all_http.txt | awk 'NF' | paste -sd, -); then
-    log "Loaded HTTP-only public tracker list for aria2."
+if [ "${USE_VARNO}" = "true" ] && command -v "${VARNO_BIN}" >/dev/null 2>&1; then
+    if [ -z "${VARNO_RPC_SECRET:-}" ]; then
+        if [ -f "configs/ac/varno.secret" ]; then
+            VARNO_RPC_SECRET="$(cat configs/ac/varno.secret)"
+        else
+            VARNO_RPC_SECRET="$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n')"
+            umask 077
+            printf '%s' "${VARNO_RPC_SECRET}" > configs/ac/varno.secret
+        fi
+    fi
+    export VARNO_RPC_SECRET
+    if pgrep -x aria2c >/dev/null 2>&1; then
+        log "Stopping legacy aria2c before starting Varno."
+        pkill -x aria2c || true
+    fi
+    if pgrep -x "$(basename "${VARNO_BIN}")" >/dev/null 2>&1; then
+        log "Stopping previous varno process before restart."
+        pkill -x "$(basename "${VARNO_BIN}")" || true
+        sleep 0.5
+    fi
+    touch "${APP_DIR}/configs/ac/varno.session"
+    log "Starting Varno Rust download engine on 127.0.0.1:6800."
+    "${VARNO_BIN}" \
+        --no-conf=true \
+        --no-netrc=true \
+        --quiet=true \
+        --enable-rpc=true \
+        -D=true \
+        --rpc-listen-port=6800 \
+        --dir="${APP_DIR}/downloads" \
+        --input-file="${APP_DIR}/configs/ac/varno.session" \
+        --save-session="${APP_DIR}/configs/ac/varno.session" \
+        --file-allocation=none \
+        --disk-cache=16M \
+        -x16 -s16 -k1M
+    wait_for_tcp 127.0.0.1 6800 varno
+    wait_for_aria2_rpc varno
 else
-    log "Tracker list download failed; starting aria2 without extra trackers."
+    require_binary "$ARIA2C"
+    if pgrep -x "$ARIA2C" >/dev/null 2>&1; then
+        log "Stopping previous aria2 process before restart."
+        pkill -x "$ARIA2C" || true
+    fi
+
     tracker_list=""
+    if tracker_list=$(curl -fsSL --max-time 20 https://ngosang.github.io/trackerslist/trackers_all_http.txt | awk 'NF' | paste -sd, -); then
+        log "Loaded HTTP-only public tracker list for aria2."
+    else
+        log "Tracker list download failed; starting aria2 without extra trackers."
+        tracker_list=""
+    fi
+
+    aria2_args=(
+        --conf-path=configs/ac/ac.conf
+        --daemon=true
+        --rpc-listen-all=true
+        --rpc-listen-port=6800
+        --dir="${APP_DIR}/downloads"
+        --input-file="${APP_DIR}/configs/ac/aria2.session"
+        --save-session="${APP_DIR}/configs/ac/aria2.session"
+        --log="${APP_DIR}/logs/aria2.log"
+        --log-level=notice
+    )
+
+    if [ -n "$tracker_list" ]; then
+        aria2_args+=(--bt-tracker="$tracker_list")
+    fi
+
+    touch "${APP_DIR}/configs/ac/aria2.session"
+    log "Starting aria2."
+    run_with_affinity "$ARIA2C" "${aria2_args[@]}"
+    wait_for_tcp 127.0.0.1 6800 aria2
+    wait_for_aria2_rpc aria2
 fi
-
-aria2_args=(
-    --conf-path=configs/ac/ac.conf
-    --daemon=true
-    --rpc-listen-all=true
-    --rpc-listen-port=6800
-    --dir=/usr/src/app/downloads
-    --input-file=/usr/src/app/configs/ac/aria2.session
-    --save-session=/usr/src/app/configs/ac/aria2.session
-    --log=/usr/src/app/logs/aria2.log
-    --log-level=notice
-)
-
-if [ -n "$tracker_list" ]; then
-    aria2_args+=(--bt-tracker="$tracker_list")
-fi
-
-touch /usr/src/app/configs/ac/aria2.session
-log "Starting aria2."
-run_with_affinity "$ARIA2C" "${aria2_args[@]}"
-wait_for_tcp 127.0.0.1 6800 aria2
-wait_for_aria2_rpc
 
 if [ -n "$SABNZBDPLUS" ]; then
     require_binary "$SABNZBDPLUS"

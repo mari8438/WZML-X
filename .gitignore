@@ -75,3 +75,9 @@ manifests/*
 log.txt.*
 starfall_state.db
 tamil_anime_phased_mux_plan.md
+
+# Rust engines build artifacts and runtime state
+rust/**/target/
+configs/auragram/
+configs/ac/varno.secret
+configs/ac/varno.session

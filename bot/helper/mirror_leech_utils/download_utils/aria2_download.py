@@ -17,11 +17,25 @@ from ...telegram_helper.message_utils import send_status_message, send_message
 
 
 async def add_aria2_download(listener, dpath, header, ratio, seed_time):
-    if Config.DISABLE_TORRENTS and (
-        listener.link.startswith("magnet:") or listener.link.endswith(".torrent")
-    ):
-        await listener.on_download_error("Torrent and magnet downloads are disabled.")
-        return
+    is_torrent_link = (
+        listener.link.startswith("magnet:")
+        or urlparse(listener.link).path.lower().endswith(".torrent")
+        or (await aiopath.exists(listener.link) and listener.link.lower().endswith(".torrent"))
+    )
+    if is_torrent_link:
+        if Config.DISABLE_TORRENTS:
+            await listener.on_download_error("Torrent and magnet downloads are disabled.")
+            return
+        if getattr(Config, "USE_VARNO", False):
+            # Varno excludes BitTorrent/DHT; delegate torrent/magnet jobs to qBittorrent.
+            from .qbit_download import add_qb_torrent
+
+            LOGGER.info(
+                "Varno active: routing torrent/magnet task to qBittorrent: %s",
+                listener.name or listener.link[:80],
+            )
+            await add_qb_torrent(listener, dpath, ratio, seed_time)
+            return
     a2c_opt = {"dir": dpath, **aria2_download_performance_options()}
     if listener.name:
         a2c_opt["out"] = listener.name

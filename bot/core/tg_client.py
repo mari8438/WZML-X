@@ -300,6 +300,12 @@ class TgClient:
                 await starfallx_upload.stop_all()
             except Exception as e:
                 LOGGER.warning(f"Failed to stop StarFallX upload clients: {e}")
+            try:
+                from ..helper.mirror_leech_utils.upload_utils.auragram_client import AuragramClient
+
+                await AuragramClient.shutdown()
+            except Exception as e:
+                LOGGER.warning(f"Failed to stop Auragram upload daemon: {e}")
             clients = []
             if cls.bot:
                 clients.append(cls.bot.stop())

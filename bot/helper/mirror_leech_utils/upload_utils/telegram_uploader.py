@@ -47,6 +47,7 @@ from ...ext_utils.starfallx_upload import (
     private_dump_only,
     starfallx_upload,
 )
+from .auragram_client import AuragramClient
 from ...ext_utils.status_utils import get_readable_file_size, get_readable_time
 from ...telegram_helper.message_utils import send_message
 from ...ext_utils.media_utils import (
@@ -907,6 +908,95 @@ class TelegramUploader:
         )
         return
 
+    def _resolve_auragram_credentials(self, route, pyro_client):
+        auth_kind = getattr(route, "auth_kind", "") or ""
+        credential = getattr(route, "credential", "") or ""
+        if auth_kind and credential:
+            return auth_kind, credential
+        if self._user_session and pyro_client == TgClient.user and Config.USER_SESSION_STRING:
+            return "user", Config.USER_SESSION_STRING
+        if pyro_client == TgClient.bot and Config.BOT_TOKEN:
+            return "bot", Config.BOT_TOKEN
+        token = getattr(pyro_client, "bot_token", "") or ""
+        if token:
+            return "bot", token
+        return "", ""
+
+    async def _try_auragram_upload(
+        self,
+        *,
+        route,
+        pyro_client,
+        chat_id,
+        key,
+        cap_mono,
+        thumb=None,
+        duration=0,
+        width=480,
+        height=320,
+        artist=None,
+        title=None,
+        reply_to_msg_id=None,
+        top_msg_id=None,
+    ):
+        if not AuragramClient.enabled():
+            return None
+        auth_kind, credential = self._resolve_auragram_credentials(route, pyro_client)
+        if not auth_kind or not credential:
+            return None
+        media_map = {
+            "documents": "document",
+            "videos": "video",
+            "audios": "audio",
+            "photos": "photo",
+        }
+        media_type = media_map.get(key, "document")
+        workers = int(getattr(Config, "AURAGRAM_WORKERS", 4) or 4)
+        if self._user_session:
+            workers = max(workers, int(getattr(self, "_premium_workers", 2) or 2))
+        try:
+            LOGGER.info(
+                "Uploading via Auragram Rust engine (%s, workers=%s): %s",
+                auth_kind,
+                workers,
+                ospath.basename(self._up_path),
+            )
+            return await AuragramClient.upload_and_send(
+                pyro_client=pyro_client,
+                auth_kind=auth_kind,
+                credential=credential,
+                chat_id=chat_id,
+                file_path=self._up_path,
+                file_name=ospath.basename(self._up_path),
+                media_type=media_type,
+                thumb_path=thumb,
+                caption_html=cap_mono,
+                reply_to_msg_id=reply_to_msg_id,
+                top_msg_id=top_msg_id,
+                silent=True,
+                duration=duration or 0,
+                width=width or 480,
+                height=height or 320,
+                supports_streaming=True,
+                performer=artist,
+                title=title,
+                workers=workers,
+                progress_cb=self._upload_progress,
+                is_cancelled=lambda: self._listener.is_cancelled,
+            )
+        except (FloodWait, FloodPremiumWait):
+            raise
+        except Exception as err:
+            if self._listener.is_cancelled or str(err).lower() == "cancelled":
+                raise
+            LOGGER.warning(
+                "Auragram upload failed (%s); falling back to wzgram for %s",
+                err,
+                ospath.basename(self._up_path),
+            )
+            self._last_uploaded = 0
+            return None
+
     @retry(
         wait=wait_exponential(multiplier=2, min=4, max=8),
         stop=stop_after_attempt(3),
@@ -932,6 +1022,22 @@ class TelegramUploader:
         if not chat_id:
             chat_id = getattr(self._listener, "up_dest", None) or Config.LEECH_DUMP_CHAT
         thread_id = route.thread_id or getattr(self._listener, "chat_thread_id", None)
+        sent = await self._try_auragram_upload(
+            route=route,
+            pyro_client=route.client,
+            chat_id=chat_id,
+            key=key,
+            cap_mono=cap_mono,
+            thumb=thumb,
+            duration=duration,
+            width=width,
+            height=height,
+            artist=artist,
+            title=title,
+            top_msg_id=thread_id,
+        )
+        if sent is not None:
+            return sent
         common = {
             "chat_id": chat_id,
             "caption": cap_mono,
@@ -1239,14 +1345,27 @@ class TelegramUploader:
                         route, key, cap_mono, thumb=send_thumb
                     )
                 else:
-                    self._sent_msg = await self._sent_msg.reply_document(
-                        document=self._up_path,
-                        quote=True,
+                    auragram_sent = await self._try_auragram_upload(
+                        route=route,
+                        pyro_client=self._sent_msg._client,
+                        chat_id=self._sent_msg.chat.id,
+                        key=key,
+                        cap_mono=cap_mono,
                         thumb=send_thumb,
-                        caption=cap_mono,
-                        disable_notification=True,
-                        progress=self._upload_progress,
+                        reply_to_msg_id=self._sent_msg.id,
+                        top_msg_id=getattr(self._listener, "chat_thread_id", None),
                     )
+                    if auragram_sent is not None:
+                        self._sent_msg = auragram_sent
+                    else:
+                        self._sent_msg = await self._sent_msg.reply_document(
+                            document=self._up_path,
+                            quote=True,
+                            thumb=send_thumb,
+                            caption=cap_mono,
+                            disable_notification=True,
+                            progress=self._upload_progress,
+                        )
             elif is_video:
                 key = "videos"
                 duration = (await get_media_info(self._up_path))[0]
@@ -1285,19 +1404,35 @@ class TelegramUploader:
                         height=height,
                     )
                 else:
-                    self._sent_msg = await self._sent_msg.reply_video(
-                        video=self._up_path,
-                        quote=True,
-                        caption=cap_mono,
+                    auragram_sent = await self._try_auragram_upload(
+                        route=route,
+                        pyro_client=self._sent_msg._client,
+                        chat_id=self._sent_msg.chat.id,
+                        key=key,
+                        cap_mono=cap_mono,
+                        thumb=thumb,
                         duration=duration,
                         width=width,
                         height=height,
-                        thumb=thumb,
-                        video_cover=thumb,
-                        supports_streaming=True,
-                        disable_notification=True,
-                        progress=self._upload_progress,
+                        reply_to_msg_id=self._sent_msg.id,
+                        top_msg_id=getattr(self._listener, "chat_thread_id", None),
                     )
+                    if auragram_sent is not None:
+                        self._sent_msg = auragram_sent
+                    else:
+                        self._sent_msg = await self._sent_msg.reply_video(
+                            video=self._up_path,
+                            quote=True,
+                            caption=cap_mono,
+                            duration=duration,
+                            width=width,
+                            height=height,
+                            thumb=thumb,
+                            video_cover=thumb,
+                            supports_streaming=True,
+                            disable_notification=True,
+                            progress=self._upload_progress,
+                        )
             elif is_audio:
                 key = "audios"
                 duration, artist, title = await get_media_info(self._up_path)
@@ -1318,17 +1453,33 @@ class TelegramUploader:
                         title=title,
                     )
                 else:
-                    self._sent_msg = await self._sent_msg.reply_audio(
-                        audio=self._up_path,
-                        quote=True,
-                        caption=cap_mono,
-                        duration=duration,
-                        performer=artist,
-                        title=title,
+                    auragram_sent = await self._try_auragram_upload(
+                        route=route,
+                        pyro_client=self._sent_msg._client,
+                        chat_id=self._sent_msg.chat.id,
+                        key=key,
+                        cap_mono=cap_mono,
                         thumb=thumb,
-                        disable_notification=True,
-                        progress=self._upload_progress,
+                        duration=duration,
+                        artist=artist,
+                        title=title,
+                        reply_to_msg_id=self._sent_msg.id,
+                        top_msg_id=getattr(self._listener, "chat_thread_id", None),
                     )
+                    if auragram_sent is not None:
+                        self._sent_msg = auragram_sent
+                    else:
+                        self._sent_msg = await self._sent_msg.reply_audio(
+                            audio=self._up_path,
+                            quote=True,
+                            caption=cap_mono,
+                            duration=duration,
+                            performer=artist,
+                            title=title,
+                            thumb=thumb,
+                            disable_notification=True,
+                            progress=self._upload_progress,
+                        )
             else:
                 key = "photos"
                 if self._listener.is_cancelled:
@@ -1338,13 +1489,25 @@ class TelegramUploader:
                 if route.direct:
                     self._sent_msg = await self._send_direct_file(route, key, cap_mono)
                 else:
-                    self._sent_msg = await self._sent_msg.reply_photo(
-                        photo=self._up_path,
-                        quote=True,
-                        caption=cap_mono,
-                        disable_notification=True,
-                        progress=self._upload_progress,
+                    auragram_sent = await self._try_auragram_upload(
+                        route=route,
+                        pyro_client=self._sent_msg._client,
+                        chat_id=self._sent_msg.chat.id,
+                        key=key,
+                        cap_mono=cap_mono,
+                        reply_to_msg_id=self._sent_msg.id,
+                        top_msg_id=getattr(self._listener, "chat_thread_id", None),
                     )
+                    if auragram_sent is not None:
+                        self._sent_msg = auragram_sent
+                    else:
+                        self._sent_msg = await self._sent_msg.reply_photo(
+                            photo=self._up_path,
+                            quote=True,
+                            caption=cap_mono,
+                            disable_notification=True,
+                            progress=self._upload_progress,
+                        )
 
             if caption_followup and self._sent_msg:
                 await self._send_caption_followup(self._sent_msg, caption_followup)

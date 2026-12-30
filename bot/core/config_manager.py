@@ -143,6 +143,16 @@ class Config:
     ARIA2_MAX_CONCURRENT_DOWNLOADS = 4
     ARIA2_MAX_OVERALL_DOWNLOAD_LIMIT = "0"
     ARIA2_MAX_OVERALL_UPLOAD_LIMIT = "1M"
+    # Rust Engines (Varno downloader + Auragram MTProto uploader)
+    USE_VARNO = True
+    VARNO_BIN = "varno"
+    VARNO_RPC_SECRET = ""
+    USE_AURAGRAM = True
+    AURAGRAM_BIN = "auragram-uploader"
+    AURAGRAM_LISTEN = "127.0.0.1:6810"
+    AURAGRAM_RPC_SECRET = ""
+    AURAGRAM_SESSION_DIR = "configs/auragram"
+    AURAGRAM_WORKERS = 4
     QBIT_UPLOAD_LIMIT = 1048576
     BOT_THEME = "starfall"
     STATUS_THEME = "starfall"

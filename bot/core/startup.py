@@ -61,28 +61,36 @@ ARIA2_DOWNLOAD_ONLY_PERF_KEYS = {
 
 
 def _aria2_global_performance_options():
-    return {
+    from .torrent_manager import use_varno_engine
+
+    opts = {
         "max-concurrent-downloads": str(
             max(1, _safe_int(Config.ARIA2_MAX_CONCURRENT_DOWNLOADS, 4))
         ),
         "max-overall-download-limit": str(Config.ARIA2_MAX_OVERALL_DOWNLOAD_LIMIT or "0"),
-        "max-overall-upload-limit": str(Config.ARIA2_MAX_OVERALL_UPLOAD_LIMIT or "1M"),
     }
+    if not use_varno_engine():
+        opts["max-overall-upload-limit"] = str(Config.ARIA2_MAX_OVERALL_UPLOAD_LIMIT or "1M")
+    return opts
 
 
 def aria2_download_performance_options():
-    return {
+    from .torrent_manager import use_varno_engine
+
+    opts = {
         "continue": "true",
         "max-connection-per-server": str(
             max(1, _safe_int(Config.ARIA2_MAX_CONNECTION_PER_SERVER, 16))
         ),
         "split": str(max(1, _safe_int(Config.ARIA2_SPLIT, 16))),
         "min-split-size": str(Config.ARIA2_MIN_SPLIT_SIZE or "1M"),
-        "seed-ratio": "0",
-        "seed-time": "0",
         "timeout": "60",
         "retry-wait": "5",
     }
+    if not use_varno_engine():
+        opts["seed-ratio"] = "0"
+        opts["seed-time"] = "0"
+    return opts
 
 
 def _strip_download_only_aria2_options(options):
@@ -196,7 +204,10 @@ async def update_qb_options():
 
 
 async def update_aria2_options():
-    LOGGER.info("Get aria2 options from server")
+    from .torrent_manager import use_varno_engine
+
+    varno_active = use_varno_engine()
+    LOGGER.info(f"Get {'Varno' if varno_active else 'aria2'} options from server")
     perf_options = _aria2_global_performance_options()
     if not aria2_options:
         op = await TorrentManager.aria2.getGlobalOption()
@@ -207,7 +218,10 @@ async def update_aria2_options():
     else:
         _strip_download_only_aria2_options(aria2_options)
         aria2_options.update(perf_options)
-        await TorrentManager.aria2.changeGlobalOption(aria2_options)
+        if varno_active:
+            await TorrentManager.aria2.changeGlobalOption(perf_options)
+        else:
+            await TorrentManager.aria2.changeGlobalOption(aria2_options)
 
 
 async def update_nzb_options():
@@ -619,10 +633,21 @@ async def load_configurations():
 
     from bot import service_cores
 
+    from os import access, W_OK
+    from .torrent_manager import get_varno_rpc_secret, use_varno_engine
+
     await (await create_subprocess_exec("chmod", "600", ".netrc")).wait()
-    if await aiopath.exists("/root"):
+    if await aiopath.exists("/root") and access("/root", W_OK):
         await (await create_subprocess_exec("cp", ".netrc", "/root/.netrc")).wait()
     await (await create_subprocess_exec("chmod", "+x", "setpkgs.sh")).wait()
+
+    svc_env = dict(environ)
+    if use_varno_engine():
+        svc_env["USE_VARNO"] = "true"
+        svc_env["VARNO_BIN"] = str(getattr(Config, "VARNO_BIN", "") or "varno").strip()
+        svc_env["VARNO_RPC_SECRET"] = get_varno_rpc_secret()
+    else:
+        svc_env["USE_VARNO"] = "false"
 
     cmd = [
         "./setpkgs.sh",
@@ -632,7 +657,7 @@ async def load_configurations():
     ]
     if not Config.DISABLE_NZB:
         cmd.append(BinConfig.SABNZBD_NAME)
-    proc = await create_subprocess_exec(*cmd)
+    proc = await create_subprocess_exec(*cmd, env=svc_env)
     return_code = await proc.wait()
     if return_code != 0:
         cmd_display = " ".join(cmd)
@@ -663,6 +688,14 @@ async def load_configurations():
                 "7z", "x", "-o.", "-aoa", "accounts.zip", "accounts/*.json"
             )
         ).wait()
+
+    if getattr(Config, "USE_AURAGRAM", False):
+        try:
+            from ..helper.mirror_leech_utils.upload_utils.auragram_client import AuragramClient
+
+            await AuragramClient.ensure_running()
+        except Exception as e:
+            LOGGER.warning(f"Auragram warm-up skipped (will fall back to wzgram): {e}")
         await (await create_subprocess_exec("chmod", "-R", "777", "accounts")).wait()
         await remove("accounts.zip")
 

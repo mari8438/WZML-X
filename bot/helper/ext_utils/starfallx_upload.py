@@ -204,6 +204,8 @@ class UploadRoute:
     reserved: bool = False
     direct_final: bool = False
     notice: str = ""
+    auth_kind: str = ""
+    credential: str = ""
 
     @property
     def direct(self):
@@ -739,6 +741,8 @@ class StarFallXUploadManager:
                 client,
                 chat_id=dump_chat,
                 thread_id=thread_id,
+                auth_kind="user" if TgClient.user else "bot",
+                credential=Config.USER_SESSION_STRING if TgClient.user else Config.BOT_TOKEN,
             )
         while True:
             async with self._lock:
@@ -756,7 +760,13 @@ class StarFallXUploadManager:
                     if main_client:
                         listener.upload_engine = f"{Config.UPLOAD_ENGINE} v{Config.UPLOAD_ENGINE_VERSION}"
                         listener.upload_client = "Main Bot"
-                        return UploadRoute("main", "Main Bot", main_client)
+                        return UploadRoute(
+                            "main",
+                            "Main Bot",
+                            main_client,
+                            auth_kind="bot",
+                            credential=Config.BOT_TOKEN if main_client == TgClient.bot else "",
+                        )
                     self._last_queue_reason = "Queue"
             if not Config.UPLOAD_QUEUE_ENABLED:
                 return UploadRoute("current", "Current Engine", listener.client)
@@ -836,6 +846,8 @@ class StarFallXUploadManager:
             True,
             direct_final,
             notice,
+            auth_kind="bot",
+            credential=token,
         )
 
     async def _try_user_records(self, records, scope, owner, label_prefix, chat_id, thread_id, listener=None):
@@ -874,6 +886,8 @@ class StarFallXUploadManager:
                 thread_id,
                 key,
                 True,
+                auth_kind="bot",
+                credential=token,
             )
         return None
 
@@ -926,7 +940,14 @@ class StarFallXUploadManager:
         max_main = max(0, _safe_int(Config.MAIN_BOT_FALLBACK_UPLOADS, 0))
         if max_main and self._main_active < max_main:
             self._main_active += 1
-            return UploadRoute("current", "Main Bot", listener.client, reserved=True)
+            return UploadRoute(
+                "current",
+                "Main Bot",
+                listener.client,
+                reserved=True,
+                auth_kind="bot",
+                credential=Config.BOT_TOKEN if listener.client == TgClient.bot else "",
+            )
         return None
 
     async def release_route(self, route, failed=False, flood_wait=0):
