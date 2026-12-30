@@ -688,6 +688,8 @@ async def load_configurations():
                 "7z", "x", "-o.", "-aoa", "accounts.zip", "accounts/*.json"
             )
         ).wait()
+        await (await create_subprocess_exec("chmod", "-R", "777", "accounts")).wait()
+        await remove("accounts.zip")
 
     if getattr(Config, "USE_AURAGRAM", False):
         try:
@@ -696,8 +698,6 @@ async def load_configurations():
             await AuragramClient.ensure_running()
         except Exception as e:
             LOGGER.warning(f"Auragram warm-up skipped (will fall back to wzgram): {e}")
-        await (await create_subprocess_exec("chmod", "-R", "777", "accounts")).wait()
-        await remove("accounts.zip")
 
     if not await aiopath.exists("accounts"):
         Config.USE_SERVICE_ACCOUNTS = False
