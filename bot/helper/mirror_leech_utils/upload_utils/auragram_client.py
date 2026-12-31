@@ -66,6 +66,8 @@ class AuragramClient:
     _lock = Lock()
     _secret = ""
     _listen = "127.0.0.1:6810"
+    _session = None
+    _peer_cache = {}
 
     @classmethod
     def enabled(cls):
@@ -139,7 +141,48 @@ class AuragramClient:
             return False
 
     @classmethod
+    async def _get_session(cls):
+        if cls._session is None or cls._session.closed:
+            cls._session = ClientSession(
+                timeout=ClientTimeout(total=None, sock_connect=15, sock_read=300)
+            )
+        return cls._session
+
+    @classmethod
+    async def warmup(cls, auth_kind, credential, dc_id=2):
+        if not credential or not await cls.ensure_running():
+            return False
+        try:
+            session = await cls._get_session()
+            async with session.post(
+                f"{cls._base_url()}/warmup",
+                headers=cls._headers(),
+                json={
+                    "auth_kind": auth_kind,
+                    "credential": credential,
+                    "api_id": int(Config.TELEGRAM_API),
+                    "api_hash": str(Config.TELEGRAM_HASH),
+                    "dc_id": int(dc_id),
+                },
+                timeout=ClientTimeout(total=25),
+            ) as resp:
+                ok = resp.status == 200
+                if ok:
+                    LOGGER.info("Auragram warmed up %s MTProto session.", auth_kind)
+                else:
+                    LOGGER.warning("Auragram warmup (%s) HTTP %s", auth_kind, resp.status)
+                return ok
+        except Exception as err:
+            LOGGER.warning("Auragram warmup (%s) failed: %s", auth_kind, err)
+            return False
+
+    @classmethod
     async def shutdown(cls):
+        if cls._session is not None and not cls._session.closed:
+            with suppress(Exception):
+                await cls._session.close()
+        cls._session = None
+        cls._peer_cache.clear()
         if cls._proc is not None:
             proc = cls._proc
             cls._proc = None
@@ -198,8 +241,16 @@ class AuragramClient:
         if not await cls.ensure_running():
             raise RuntimeError("auragram-uploader daemon is unavailable")
 
-        raw_peer = await pyro_client.resolve_peer(chat_id)
-        peer_spec = _extract_peer_spec(raw_peer)
+        cache_key = (id(pyro_client), str(chat_id))
+        cached_peer = cls._peer_cache.get(cache_key)
+        from time import time as _now
+
+        if cached_peer and cached_peer[1] > _now():
+            peer_spec = cached_peer[0]
+        else:
+            raw_peer = await pyro_client.resolve_peer(chat_id)
+            peer_spec = _extract_peer_spec(raw_peer)
+            cls._peer_cache[cache_key] = (peer_spec, _now() + 300)
         job_id = uuid4().hex
         payload = {
             "job_id": job_id,
@@ -224,44 +275,43 @@ class AuragramClient:
             "supports_streaming": bool(supports_streaming),
             "performer": performer,
             "title": title,
-            "workers": max(1, min(8, int(workers or 4))),
+            "workers": max(1, min(32, int(workers or 8))),
         }
 
-        timeout = ClientTimeout(total=None, sock_connect=15, sock_read=300)
         done_event = None
-        async with ClientSession(timeout=timeout) as session:
-            async with session.post(
-                f"{cls._base_url()}/upload",
-                headers=cls._headers(),
-                json=payload,
-            ) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    raise RuntimeError(f"auragram-uploader HTTP {resp.status}: {body[:400]}")
+        session = await cls._get_session()
+        async with session.post(
+            f"{cls._base_url()}/upload",
+            headers=cls._headers(),
+            json=payload,
+        ) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                raise RuntimeError(f"auragram-uploader HTTP {resp.status}: {body[:400]}")
 
-                async for raw_line in resp.content:
-                    if is_cancelled and is_cancelled():
-                        await cls.cancel_job(job_id)
-                        raise RuntimeError("cancelled")
-                    line = raw_line.decode("utf-8", errors="replace").strip()
-                    if not line:
-                        continue
-                    event = loads(line)
-                    kind = event.get("event")
-                    if kind == "progress":
-                        if progress_cb is not None:
-                            await progress_cb(
-                                int(event.get("uploaded") or 0),
-                                int(event.get("total") or 0),
-                            )
-                    elif kind == "done":
-                        done_event = event
-                    elif kind == "error":
-                        fw = event.get("flood_wait")
-                        err_msg = str(event.get("error") or "Unknown Auragram upload error")
-                        if fw:
-                            raise FloodWait(value=int(fw))
-                        raise RuntimeError(err_msg)
+            async for raw_line in resp.content:
+                if is_cancelled and is_cancelled():
+                    await cls.cancel_job(job_id)
+                    raise RuntimeError("cancelled")
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                event = loads(line)
+                kind = event.get("event")
+                if kind == "progress":
+                    if progress_cb is not None:
+                        await progress_cb(
+                            int(event.get("uploaded") or 0),
+                            int(event.get("total") or 0),
+                        )
+                elif kind == "done":
+                    done_event = event
+                elif kind == "error":
+                    fw = event.get("flood_wait")
+                    err_msg = str(event.get("error") or "Unknown Auragram upload error")
+                    if fw:
+                        raise FloodWait(value=int(fw))
+                    raise RuntimeError(err_msg)
 
         if not done_event or not done_event.get("message_id"):
             raise RuntimeError("auragram-uploader stream ended without message_id")

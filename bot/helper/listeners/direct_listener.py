@@ -46,6 +46,7 @@ class DirectListener:
                 gid = await TorrentManager.aria2.addUri(
                     uris=[content["url"]], options=self._a2c_opt, position=0
                 )
+                TorrentManager.direct_gids.add(gid)
             except (TimeoutError, ClientError, Exception) as e:
                 self._failed += 1
                 LOGGER.error(f"Unable to download {filename} due to: {e}")
@@ -70,6 +71,7 @@ class DirectListener:
                     break
                 await sleep(1)
             self.download_task = None
+            TorrentManager.direct_gids.discard(gid)
         if self.listener.is_cancelled:
             return
         if self._failed == len(contents):

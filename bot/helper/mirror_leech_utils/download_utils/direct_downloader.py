@@ -49,7 +49,9 @@ async def add_direct_download(listener, path):
         if listener.is_cancelled:
             return
 
-    a2c_opt = {"follow-torrent": "false", "follow-metalink": "false"}
+    from ....core.torrent_manager import use_varno_engine
+
+    a2c_opt = {} if use_varno_engine() else {"follow-torrent": "false", "follow-metalink": "false"}
     if header := details.get("header"):
         a2c_opt["header"] = header
     directListener = DirectListener(path, listener, a2c_opt)

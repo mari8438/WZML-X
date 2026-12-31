@@ -141,6 +141,7 @@ class TorrentManager:
     aria2 = None
     qbittorrent = None
     _rqbit_proc = None
+    direct_gids = set()
 
     @classmethod
     async def initiate(cls):
@@ -338,6 +339,17 @@ class TorrentManager:
 
     @classmethod
     async def change_aria2_option(cls, key, value):
+        if use_varno_engine() and key in {
+            "bt-stop-timeout",
+            "pause-metadata",
+            "follow-torrent",
+            "follow-metalink",
+            "seed-ratio",
+            "seed-time",
+            "max-overall-upload-limit",
+        }:
+            aria2_options[key] = value
+            return
         downloads = []
         results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
         for res in results:

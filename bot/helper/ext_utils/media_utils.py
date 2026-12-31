@@ -75,7 +75,7 @@ TITLE_NOISE_PATTERN = (
 def get_md5_hash(up_path):
     md5_hash = md5()
     with open(up_path, "rb") as f:
-        for byte_block in iter(lambda: f.read(4096), b""):
+        for byte_block in iter(lambda: f.read(4 * 1024 * 1024), b""):
             md5_hash.update(byte_block)
         return md5_hash.hexdigest()
 
@@ -1872,6 +1872,7 @@ async def _extract_stream_rename_info(filepath):
 
 
 async def build_caption_metadata(filename, filepath=None, **extra):
+    include_md5 = bool(extra.pop("include_md5", False))
     supplied_metadata = extra.pop("template_metadata", None)
     source_filename = str(extra.get("source_filename") or filename or "")
     merge_metadata = (
@@ -1907,9 +1908,12 @@ async def build_caption_metadata(filename, filepath=None, **extra):
             metadata["subtitles"] = subtitles or ""
         except Exception as e:
             LOGGER.warning(f"Caption media metadata failed for {filename}: {e}")
-        try:
-            metadata["md5_hash"] = await sync_to_async(get_md5_hash, filepath)
-        except Exception:
+        if include_md5:
+            try:
+                metadata["md5_hash"] = await sync_to_async(get_md5_hash, filepath)
+            except Exception:
+                metadata["md5_hash"] = ""
+        else:
             metadata["md5_hash"] = ""
     else:
         metadata.update(

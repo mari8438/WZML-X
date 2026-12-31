@@ -91,6 +91,16 @@ struct CancelRequest {
     job_id: String,
 }
 
+#[derive(Deserialize)]
+struct WarmupRequest {
+    auth_kind: String, // "bot" | "user"
+    credential: String,
+    api_id: i32,
+    api_hash: String,
+    #[serde(default = "default_dc")]
+    dc_id: u8,
+}
+
 #[derive(Serialize)]
 struct NdjsonEvent {
     event: &'static str,
@@ -408,9 +418,10 @@ async fn run_upload_job(
         }
     };
 
-    let workers = req.workers.unwrap_or(4).clamp(1, 8);
+    let workers = req.workers.unwrap_or(8).clamp(1, 32);
     let options = TransferOptions {
         workers,
+        pool_size: Some(workers.max(4)),
         timeout: Duration::from_secs(120),
         ..TransferOptions::default()
     };
@@ -791,6 +802,35 @@ async fn handle_cancel(
     (StatusCode::OK, Json(serde_json::json!({ "cancelled": cancelled })))
 }
 
+async fn handle_warmup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WarmupRequest>,
+) -> impl IntoResponse {
+    if !check_auth(&headers, &state.secret) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "unauthorized"})),
+        );
+    }
+    match get_or_connect_client(
+        &state,
+        &req.auth_kind,
+        req.api_id,
+        &req.api_hash,
+        &req.credential,
+        req.dc_id,
+    )
+    .await
+    {
+        Ok(_) => (StatusCode::OK, Json(serde_json::json!({"ok": true, "cached_clients": state.clients.len()}))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"ok": false, "error": e})),
+        ),
+    }
+}
+
 async fn run_check_session() -> Result<(), Box<dyn std::error::Error>> {
     let auth_kind = std::env::var("AUTH_KIND")?;
     let credential = std::env::var("CREDENTIAL")?;
@@ -852,6 +892,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/warmup", post(handle_warmup))
         .route("/upload", post(handle_upload))
         .route("/cancel", post(handle_cancel))
         .with_state(state);

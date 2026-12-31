@@ -316,6 +316,7 @@ class TelegramUploader:
             link=getattr(self._listener, "source_url", ""),
             merge_source_name=getattr(self._listener, "merge_source_name", ""),
             prefer_filename=True,
+            include_md5="md5" in str(self._lcaption or "").lower(),
         )
         rss_rename_mode = getattr(self._listener, "rss_rename_mode", "")
         if getattr(self._listener, "rss_auto_leech", False) and rss_rename_mode in (
@@ -458,6 +459,7 @@ class TelegramUploader:
                 link=getattr(self._listener, "source_url", ""),
                 source_filename=pre_file_,
                 template_metadata=template_data,
+                include_md5="md5" in str(self._lcaption or "").lower(),
             )
             try:
                 cap_mono = parts[0].format_map(caption_data)
@@ -951,9 +953,9 @@ class TelegramUploader:
             "photos": "photo",
         }
         media_type = media_map.get(key, "document")
-        workers = int(getattr(Config, "AURAGRAM_WORKERS", 4) or 4)
+        workers = int(getattr(Config, "AURAGRAM_WORKERS", 8) or 8)
         if self._user_session:
-            workers = max(workers, int(getattr(self, "_premium_workers", 2) or 2))
+            workers = max(workers, 16)
         try:
             LOGGER.info(
                 "Uploading via Auragram Rust engine (%s, workers=%s): %s",

@@ -25,6 +25,8 @@ from ..telegram_helper.message_utils import (
 
 async def _on_download_started(api, data):
     gid = data["params"][0]["gid"]
+    if gid in TorrentManager.direct_gids:
+        return
     download, options = None, None
     try:
         download, options = await api.tellStatus(gid), await api.getOption(gid)
@@ -79,6 +81,8 @@ async def _on_download_started(api, data):
 async def _on_download_complete(api, data):
     try:
         gid = data["params"][0]["gid"]
+        if gid in TorrentManager.direct_gids:
+            return
         download, options = await api.tellStatus(gid), await api.getOption(gid)
         if options.get("follow-torrent", "") == "false":
             return
@@ -118,6 +122,8 @@ async def _on_download_complete(api, data):
 
 async def _on_bt_download_complete(api, data):
     gid = data["params"][0]["gid"]
+    if gid in TorrentManager.direct_gids:
+        return
     await sleep(1)
     download = await api.tellStatus(gid)
     LOGGER.info(f"onBtDownloadComplete: {aria2_name(download)} - Gid: {gid}")
@@ -190,6 +196,8 @@ async def _on_download_stopped(_, data):
 
 async def _on_download_error(api, data):
     gid = data["params"][0]["gid"]
+    if gid in TorrentManager.direct_gids:
+        return
     await sleep(1)
     LOGGER.info(f"onDownloadError: {gid}")
     error = "None"

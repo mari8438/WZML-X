@@ -707,7 +707,14 @@ async def load_configurations():
         try:
             from ..helper.mirror_leech_utils.upload_utils.auragram_client import AuragramClient
 
-            await AuragramClient.ensure_running()
+            if await AuragramClient.ensure_running():
+                warmup_tasks = []
+                if Config.BOT_TOKEN:
+                    warmup_tasks.append(AuragramClient.warmup("bot", Config.BOT_TOKEN))
+                if Config.USER_SESSION_STRING:
+                    warmup_tasks.append(AuragramClient.warmup("user", Config.USER_SESSION_STRING))
+                if warmup_tasks:
+                    await gather(*warmup_tasks, return_exceptions=True)
         except Exception as e:
             LOGGER.warning(f"Auragram warm-up skipped (will fall back to wzgram): {e}")
 

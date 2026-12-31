@@ -41,16 +41,20 @@ async def add_aria2_download(listener, dpath, header, ratio, seed_time):
         a2c_opt["out"] = listener.name
     if header:
         a2c_opt["header"] = header
-    if ratio:
-        a2c_opt["seed-ratio"] = ratio
-    if seed_time:
-        a2c_opt["seed-time"] = seed_time
-    if TORRENT_TIMEOUT := Config.TORRENT_TIMEOUT:
-        a2c_opt["bt-stop-timeout"] = f"{TORRENT_TIMEOUT}"
+    from ....core.torrent_manager import use_varno_engine
+
+    varno_active = use_varno_engine()
+    if not varno_active:
+        if ratio:
+            a2c_opt["seed-ratio"] = ratio
+        if seed_time:
+            a2c_opt["seed-time"] = seed_time
+        if TORRENT_TIMEOUT := Config.TORRENT_TIMEOUT:
+            a2c_opt["bt-stop-timeout"] = f"{TORRENT_TIMEOUT}"
 
     add_to_queue, event = await check_running_tasks(listener)
     if add_to_queue:
-        if listener.link.startswith("magnet:"):
+        if not varno_active and listener.link.startswith("magnet:"):
             a2c_opt["pause-metadata"] = "true"
         else:
             a2c_opt["pause"] = "true"

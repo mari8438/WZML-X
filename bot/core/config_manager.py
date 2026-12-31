@@ -157,7 +157,7 @@ class Config:
     AURAGRAM_LISTEN = "127.0.0.1:6810"
     AURAGRAM_RPC_SECRET = ""
     AURAGRAM_SESSION_DIR = "configs/auragram"
-    AURAGRAM_WORKERS = 4
+    AURAGRAM_WORKERS = 8
     QBIT_UPLOAD_LIMIT = 1048576
     BOT_THEME = "starfall"
     STATUS_THEME = "starfall"
