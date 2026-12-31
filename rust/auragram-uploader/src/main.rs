@@ -84,6 +84,8 @@ struct UploadRequest {
     title: Option<String>,
     #[serde(default)]
     workers: Option<usize>,
+    #[serde(default)]
+    pool_size: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -418,10 +420,11 @@ async fn run_upload_job(
         }
     };
 
-    let workers = req.workers.unwrap_or(8).clamp(1, 32);
+    let workers = req.workers.unwrap_or(16).clamp(1, 64);
+    let pool_size = req.pool_size.map(|n| n.clamp(1, 64));
     let options = TransferOptions {
         workers,
-        pool_size: Some(workers.max(4)),
+        pool_size,
         timeout: Duration::from_secs(120),
         ..TransferOptions::default()
     };

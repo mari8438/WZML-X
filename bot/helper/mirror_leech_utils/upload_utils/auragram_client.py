@@ -234,7 +234,8 @@ class AuragramClient:
         supports_streaming=True,
         performer=None,
         title=None,
-        workers=4,
+        workers=16,
+        pool_size=None,
         progress_cb=None,
         is_cancelled=None,
     ):
@@ -275,7 +276,8 @@ class AuragramClient:
             "supports_streaming": bool(supports_streaming),
             "performer": performer,
             "title": title,
-            "workers": max(1, min(32, int(workers or 8))),
+            "workers": max(1, min(64, int(workers or 16))),
+            "pool_size": max(1, min(64, int(pool_size))) if pool_size else None,
         }
 
         done_event = None

@@ -954,13 +954,16 @@ class TelegramUploader:
         }
         media_type = media_map.get(key, "document")
         workers = int(getattr(Config, "AURAGRAM_WORKERS", 8) or 8)
+        pool_size = None
         if self._user_session:
-            workers = max(workers, 16)
+            workers = max(workers, 28)
+            pool_size = 28
         try:
             LOGGER.info(
-                "Uploading via Auragram Rust engine (%s, workers=%s): %s",
+                "Uploading via Auragram Rust engine (%s, workers=%s, pool_size=%s): %s",
                 auth_kind,
                 workers,
+                pool_size or "auto",
                 ospath.basename(self._up_path),
             )
             return await AuragramClient.upload_and_send(
@@ -972,6 +975,7 @@ class TelegramUploader:
                 file_name=ospath.basename(self._up_path),
                 media_type=media_type,
                 thumb_path=thumb,
+                pool_size=pool_size,
                 caption_html=cap_mono,
                 reply_to_msg_id=reply_to_msg_id,
                 top_msg_id=top_msg_id,
