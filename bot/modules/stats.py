@@ -278,6 +278,14 @@ async def get_packages_version():
     for tool, ver in zip(commands.keys(), versions):
         bot_cache["eng_versions"][tool] = ver
 
+    for rust_tool, rust_cmd, rust_rx in [
+        ("varno", ["varno", "--version"], r"(\d+\.\d+(?:\.\d+)?)"),
+        ("rqbit", ["rqbit", "--version"], r"(\d+\.\d+(?:\.\d+)?)"),
+    ]:
+        rv = await get_version_async(rust_cmd, rust_rx, timeout=5)
+        if rv and not rv.startswith(("Error:", "Timeout", "Exception:", "-")):
+            bot_cache["eng_versions"][rust_tool] = rv
+
     try:
         for key, pkg_name in [
             ("yt-dlp", "yt-dlp"),

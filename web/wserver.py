@@ -196,7 +196,29 @@ SERVICES = {
 async def lifespan(app: FastAPI):
     global aria2, qbittorrent, _stream_client
     aria2 = Aria2HttpClient("http://localhost:6800/jsonrpc")
-    qbittorrent = await create_client("http://localhost:8090/api/v2/")
+    use_rq = False
+    try:
+        from aiohttp import ClientSession
+
+        async with ClientSession() as _s:
+            async with _s.get("http://127.0.0.1:8090/", timeout=2) as _r:
+                if _r.status == 200 and (await _r.json()).get("server") == "rqbit":
+                    use_rq = True
+    except Exception:
+        pass
+    if use_rq:
+        import importlib.util
+        import sys
+
+        _spec = importlib.util.spec_from_file_location(
+            "rqbit_client", os.path.join(os.getcwd(), "bot", "core", "rqbit_client.py")
+        )
+        _mod = importlib.util.module_from_spec(_spec)
+        sys.modules["rqbit_client"] = _mod
+        _spec.loader.exec_module(_mod)
+        qbittorrent = _mod.RqbitQbCompatClient("http://127.0.0.1:8090")
+    else:
+        qbittorrent = await create_client("http://localhost:8090/api/v2/")
     try:
         yield
     finally:

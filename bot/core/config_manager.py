@@ -143,10 +143,15 @@ class Config:
     ARIA2_MAX_CONCURRENT_DOWNLOADS = 4
     ARIA2_MAX_OVERALL_DOWNLOAD_LIMIT = "0"
     ARIA2_MAX_OVERALL_UPLOAD_LIMIT = "1M"
-    # Rust Engines (Varno downloader + Auragram MTProto uploader)
+    # Rust Engines (Varno downloader + rqbit BitTorrent + Auragram MTProto uploader)
     USE_VARNO = True
     VARNO_BIN = "varno"
     VARNO_RPC_SECRET = ""
+    USE_RQBIT = True
+    RQBIT_BIN = "rqbit"
+    RQBIT_API_ADDR = "127.0.0.1:8090"
+    RQBIT_LISTEN_PORT = 15026
+    RQBIT_PERSISTENCE_DIR = "configs/rqbit"
     USE_AURAGRAM = True
     AURAGRAM_BIN = "auragram-uploader"
     AURAGRAM_LISTEN = "127.0.0.1:6810"

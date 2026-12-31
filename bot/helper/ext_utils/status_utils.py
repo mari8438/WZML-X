@@ -61,10 +61,26 @@ class MirrorStatus:
 class EngineStatus:
     def __init__(self):
         ver = bot_cache.get("eng_versions", {})
-        self.STATUS_ARIA2 = f"Aria2 v{ver.get('aria2', 'N/A')}"
+        self.STATUS_ARIA2 = (
+            f"Varno v{ver.get('varno', '3.2.0')}"
+            if getattr(Config, "USE_VARNO", False) and ver.get("varno")
+            else (
+                "Varno (Rust)"
+                if getattr(Config, "USE_VARNO", False)
+                else f"Aria2 v{ver.get('aria2', 'N/A')}"
+            )
+        )
         self.STATUS_AIOHTTP = f"AioHttp v{ver.get('aiohttp', 'N/A')}"
         self.STATUS_GDAPI = f"Google-API v{ver.get('gapi', 'N/A')}"
-        self.STATUS_QBIT = f"qBit v{ver.get('qBittorrent', 'N/A')}"
+        self.STATUS_QBIT = (
+            f"rqbit v{ver.get('rqbit', '9.1.0')}"
+            if getattr(Config, "USE_RQBIT", False) and ver.get("rqbit")
+            else (
+                "rqbit (Rust)"
+                if getattr(Config, "USE_RQBIT", False)
+                else f"qBit v{ver.get('qBittorrent', 'N/A')}"
+            )
+        )
         self.STATUS_TGRAM = f"{Config.UPLOAD_ENGINE} v{Config.UPLOAD_ENGINE_VERSION}"
         self.STATUS_MKVMERGE = f"MKVToolNix v{ver.get('mkvmerge', 'N/A')}"
         self.STATUS_YTDLP = f"yt-dlp v{ver.get('yt-dlp', 'N/A')}"

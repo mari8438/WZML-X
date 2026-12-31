@@ -175,6 +175,18 @@ def _qbit_performance_options():
 
 
 async def update_qb_options():
+    from .torrent_manager import use_rqbit_engine
+
+    if use_rqbit_engine():
+        LOGGER.info("Get rqbit options from server")
+        if not TorrentManager.qbittorrent:
+            LOGGER.warning("rqbit is not initialized. Skipping rqbit options update.")
+            return
+        opt = await TorrentManager.qbittorrent.app.preferences()
+        qbit_options.update(opt)
+        up_limit = getattr(Config, "QBIT_UPLOAD_LIMIT", 0) or 0
+        await TorrentManager.qbittorrent.app.set_preferences({"up_limit": up_limit})
+        return
     LOGGER.info("Get qBittorrent options from server")
     pwd = _qbit_password()
     perf = _qbit_performance_options()

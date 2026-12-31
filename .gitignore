@@ -79,5 +79,6 @@ tamil_anime_phased_mux_plan.md
 # Rust engines build artifacts and runtime state
 rust/**/target/
 configs/auragram/
+configs/rqbit/
 configs/ac/varno.secret
 configs/ac/varno.session

@@ -95,6 +95,30 @@ async def _wait_for_http(url, name, retries=30, delay=1):
     raise RuntimeError(f"{name} did not become ready at {url}: {last_error}")
 
 
+def use_rqbit_engine():
+    if not bool(getattr(Config, "USE_RQBIT", False)):
+        return False
+    binary = str(getattr(Config, "RQBIT_BIN", "") or "rqbit").strip()
+    return bool(which(binary))
+
+
+def _rqbit_api_base():
+    addr = str(getattr(Config, "RQBIT_API_ADDR", "") or "127.0.0.1:8090").strip()
+    return f"http://{addr}"
+
+
+async def _is_rqbit_ready(base_url):
+    try:
+        async with ClientSession() as session:
+            async with session.get(f"{base_url}/", timeout=2) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    return data.get("server") == "rqbit"
+    except Exception:
+        pass
+    return False
+
+
 def _resolve_qbit_binary():
     qbit_name = BinConfig.QBIT_NAME
     qbit_path = which(qbit_name)
@@ -116,6 +140,7 @@ def _resolve_qbit_binary():
 class TorrentManager:
     aria2 = None
     qbittorrent = None
+    _rqbit_proc = None
 
     @classmethod
     async def initiate(cls):
@@ -128,6 +153,62 @@ class TorrentManager:
 
             if Config.DISABLE_TORRENTS:
                 LOGGER.info("Torrents are disabled.")
+                return
+
+            if use_rqbit_engine():
+                from .rqbit_client import RqbitQbCompatClient
+
+                base_url = _rqbit_api_base()
+                api_addr = str(getattr(Config, "RQBIT_API_ADDR", "") or "127.0.0.1:8090").strip()
+                listen_port = int(getattr(Config, "RQBIT_LISTEN_PORT", 15026) or 15026)
+                persist_dir = str(getattr(Config, "RQBIT_PERSISTENCE_DIR", "") or "configs/rqbit").strip()
+                if not ospath.isabs(persist_dir):
+                    persist_dir = ospath.join(getcwd(), persist_dir)
+                makedirs(persist_dir, exist_ok=True)
+                makedirs(ospath.join(getcwd(), "logs"), exist_ok=True)
+                makedirs(ospath.join(getcwd(), "downloads"), exist_ok=True)
+
+                if not await _is_rqbit_ready(base_url):
+                    for stale in ("qbittorrent-nox",):
+                        try:
+                            kp = await create_subprocess_exec("pkill", "-9", "-f", stale)
+                            await kp.wait()
+                        except Exception:
+                            pass
+                    await sleep(0.5)
+                    rqbit_bin = which(str(getattr(Config, "RQBIT_BIN", "") or "rqbit").strip())
+                    log_file = open(ospath.join(getcwd(), "logs", "rqbit.log"), "ab")
+                    cls._rqbit_proc = await create_subprocess_exec(
+                        rqbit_bin,
+                        "--http-api-listen-addr",
+                        api_addr,
+                        "--listen-port",
+                        str(listen_port),
+                        "--experimental-enable-utp-listen",
+                        "--disable-lsd",
+                        "server",
+                        "start",
+                        "--persistence-location",
+                        persist_dir,
+                        "--fastresume",
+                        ospath.join(getcwd(), "downloads"),
+                        stdout=log_file,
+                        stderr=log_file,
+                    )
+                    log_file.close()
+                    LOGGER.info(f"rqbit started (PID: {cls._rqbit_proc.pid})")
+                    for _ in range(30):
+                        if await _is_rqbit_ready(base_url):
+                            break
+                        await sleep(0.5)
+                    else:
+                        raise RuntimeError(f"rqbit HTTP API did not become ready at {base_url}")
+
+                cls.qbittorrent = RqbitQbCompatClient(
+                    base_url,
+                    meta_path=ospath.join(persist_dir, "meta.json"),
+                )
+                LOGGER.info("rqbit (Rust) initialized successfully.")
                 return
 
             is_ready = False
@@ -179,6 +260,10 @@ class TorrentManager:
             cls.qbittorrent = None
         if close_tasks:
             await gather(*close_tasks)
+        if cls._rqbit_proc is not None and cls._rqbit_proc.returncode is None:
+            with suppress(Exception):
+                cls._rqbit_proc.terminate()
+            cls._rqbit_proc = None
 
     @classmethod
     async def aria2_remove(cls, download):
